@@ -11,15 +11,21 @@ from .transforms import AudioTransform, VideoTransform
 
 
 class AVSRDataLoader:
-    def __init__(self, modality, speed_rate=1, transform=True, detector="retinaface", convert_gray=True):
+    def __init__(self, modality, speed_rate=1, transform=True, detector="retinaface", convert_gray=True, use_enhanced_cropper=False):
         self.modality = modality
         self.transform = transform
+        self.use_enhanced_cropper = use_enhanced_cropper
+        
         if self.modality in ["audio", "audiovisual"]:
             self.audio_transform = AudioTransform()
         if self.modality in ["video", "audiovisual"]:
             if detector == "mediapipe":
-                from pipelines.detectors.mediapipe.video_process import VideoProcess
-                self.video_process = VideoProcess(convert_gray=convert_gray)
+                if use_enhanced_cropper:
+                    from pipelines.detectors.mediapipe.enhanced_video_process import EnhancedVideoProcess
+                    self.video_process = EnhancedVideoProcess(convert_gray=convert_gray)
+                else:
+                    from pipelines.detectors.mediapipe.video_process import VideoProcess
+                    self.video_process = VideoProcess(convert_gray=convert_gray)
             if detector == "retinaface":
                 from pipelines.detectors.retinaface.video_process import VideoProcess
                 self.video_process = VideoProcess(convert_gray=convert_gray)

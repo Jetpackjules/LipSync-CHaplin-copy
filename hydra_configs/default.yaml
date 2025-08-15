@@ -20,3 +20,4 @@ detector: retinaface
 dst_filename: null
 gpu_idx: 0
 output_subdir: null
+use_enhanced_cropper: false

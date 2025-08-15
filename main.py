@@ -34,53 +34,113 @@ class Chaplin:
         self.fps = 16
         self.frame_interval = 1 / self.fps
         self.frame_compression = 25
+        
+        # brightness adjustment
+        self.brightness = 50  # 0-100 scale
+        self.contrast = 50    # 0-100 scale
+        self.brightness_window_name = "Brightness Control"
+        self.camera_window_name = "Chaplin"
+        
+        # Initialize brightness slider
+        self.setup_brightness_control()
+
+    def setup_brightness_control(self):
+        """Setup the brightness control window and slider"""
+        cv2.namedWindow(self.brightness_window_name, cv2.WINDOW_AUTOSIZE)
+        cv2.createTrackbar('Brightness', self.brightness_window_name, self.brightness, 100, self.on_brightness_change)
+        cv2.createTrackbar('Contrast', self.brightness_window_name, self.contrast, 100, self.on_contrast_change)
+        
+    def on_brightness_change(self, value):
+        """Callback for brightness slider changes"""
+        self.brightness = value
+        
+    def on_contrast_change(self, value):
+        """Callback for contrast slider changes"""
+        self.contrast = value
+        
+    def adjust_brightness(self, frame):
+        """Adjust brightness and contrast of the frame"""
+        # Convert brightness from 0-100 scale to -100 to +100
+        brightness_offset = (self.brightness - 50) * 2
+        
+        # Convert contrast from 0-100 scale to 0.1-3.0
+        contrast_factor = 0.1 + (self.contrast / 100.0) * 2.9
+        
+        # Apply brightness and contrast adjustment
+        adjusted_frame = cv2.convertScaleAbs(frame, alpha=contrast_factor, beta=brightness_offset)
+        
+        # Apply gamma correction for better visibility in dark conditions
+        if self.brightness < 30:
+            gamma = 0.5  # Brighten dark areas
+            adjusted_frame = np.power(adjusted_frame / 255.0, gamma) * 255.0
+            adjusted_frame = adjusted_frame.astype(np.uint8)
+        
+        return adjusted_frame
 
     def perform_inference(self, video_path):
-        # perform inference on the video with the vsr model
-        output = self.vsr_model(video_path)
+        try:
+            print(f"Starting inference on video: {video_path}")
+            
+            # perform inference on the video with the vsr model
+            output = self.vsr_model(video_path)
+            print(f"Raw VSR output: '{output}'")
+            
+            if not output or output.strip() == "":
+                print("WARNING: VSR model returned empty output!")
+                return {"output": "", "video_path": video_path}
 
-        # write the raw output
-        keyboard.write(output)
+            # write the raw output
+            keyboard.write(output)
+            print(f"Wrote raw output: '{output}'")
 
-        # shift left to select the entire output
-        cmd = ""
-        for i in range(len(output)):
-            cmd += 'shift+left, '
-        cmd = cmd[:-2]
-        keyboard.press_and_release(cmd)
+            # shift left to select the entire output
+            cmd = ""
+            for i in range(len(output)):
+                cmd += 'shift+left, '
+            cmd = cmd[:-2]
+            keyboard.press_and_release(cmd)
+            print("Selected raw output for replacement")
 
-        # perform inference on the raw output to get back a "correct" version
-        response = chat(
-            model='llama3.2',
-            messages=[
-                {
-                    'role': 'system',
-                    'content': f"You are an assistant that helps make corrections to the output of a lipreading model. The text you will receive was transcribed using a video-to-text system that attempts to lipread the subject speaking in the video, so the text will likely be imperfect.\n\nIf something seems unusual, assume it was mistranscribed. Do your best to infer the words actually spoken, and make changes to the mistranscriptions in your response. Do not add more words or content, just change the ones that seem to be out of place (and, therefore, mistranscribed). Do not change even the wording of sentences, just individual words that look nonsensical in the context of all of the other words in the sentence.\n\nAlso, add correct punctuation to the entire text. ALWAYS end each sentence with the appropriate sentence ending: '.', '?', or '!'. The input text in all-caps, although your respose should be capitalized correctly and should NOT be in all-caps.\n\nReturn the corrected text in the format of 'list_of_changes' and 'corrected_text'."
-                },
-                {
-                    'role': 'user',
-                    'content': f"Transcription:\n\n{output}"
-                }
-            ],
-            format=ChaplinOutput.model_json_schema()
-        )
+            # perform inference on the raw output to get back a "correct" version
+            print("Sending to Ollama for correction...")
+            response = chat(
+                model='llama3.2',
+                messages=[
+                    {
+                        'role': 'system',
+                        'content': f"You are an assistant that helps make corrections to the output of a lipreading model. The text you will receive was transcribed using a video-to-text system that attempts to lipread the subject speaking in the video, so the text will likely be imperfect.\n\nIf something seems unusual, assume it was mistranscribed. Do your best to infer the words actually spoken, and make changes to the mistranscriptions in your response. Do not add more words or content, just change the ones that seem to be out of place (and, therefore, mistranscribed). Do not change even the wording of sentences, just individual words that look nonsensical in the context of all of the other words in the sentence.\n\nAlso, add correct punctuation to the entire text. ALWAYS end each sentence with the appropriate sentence ending: '.', '?', or '!'. The input text in all-caps, although your respose should be capitalized correctly and should NOT be in all-caps.\n\nReturn the corrected text in the format of 'list_of_changes' and 'corrected_text'."
+                    },
+                    {
+                        'role': 'user',
+                        'content': f"Transcription:\n\n{output}"
+                    }
+                ],
+                format=ChaplinOutput.model_json_schema()
+            )
 
-        # get only the corrected text
-        chat_output = ChaplinOutput.model_validate_json(
-            response.message.content)
+            # get only the corrected text
+            chat_output = ChaplinOutput.model_validate_json(
+                response.message.content)
+            print(f"Ollama corrected text: '{chat_output.corrected_text}'")
 
-        # if last character isn't a sentence ending (happens sometimes), add a period
-        if chat_output.corrected_text[-1] not in ['.', '?', '!']:
-            chat_output.corrected_text += '.'
+            # if last character isn't a sentence ending (happens sometimes), add a period
+            if chat_output.corrected_text[-1] not in ['.', '?', '!']:
+                chat_output.corrected_text += '.'
 
-        # write the corrected text
-        keyboard.write(chat_output.corrected_text + " ")
+            # write the corrected text
+            keyboard.write(chat_output.corrected_text + " ")
+            print(f"Wrote corrected text: '{chat_output.corrected_text}'")
 
-        # return the corrected text and the video path
-        return {
-            "output": chat_output.corrected_text,
-            "video_path": video_path
-        }
+            # return the corrected text and the video path
+            return {
+                "output": chat_output.corrected_text,
+                "video_path": video_path
+            }
+        except Exception as e:
+            print(f"ERROR in perform_inference: {e}")
+            import traceback
+            traceback.print_exc()
+            return {"output": "", "video_path": video_path}
 
     def start_webcam(self):
         # init webcam
@@ -114,6 +174,9 @@ class Chaplin:
             if current_time - last_frame_time >= self.frame_interval:
                 ret, frame = cap.read()
                 if ret:
+                    # Apply brightness adjustment
+                    frame = self.adjust_brightness(frame)
+                    
                     # frame compression
                     encode_param = [
                         int(cv2.IMWRITE_JPEG_QUALITY), self.frame_compression]
@@ -149,9 +212,11 @@ class Chaplin:
 
                         # only run inference if the video is at least 2 seconds long
                         if frame_count >= self.fps * 2:
+                            print(f"Video recorded: {output_path} ({frame_count} frames, {frame_count/self.fps:.1f} seconds)")
                             futures.append(self.executor.submit(
                                 self.perform_inference, output_path))
                         else:
+                            print(f"Video too short, removing: {output_path} ({frame_count} frames, {frame_count/self.fps:.1f} seconds)")
                             os.remove(output_path)
 
                         output_path = self.output_prefix + \
@@ -167,7 +232,7 @@ class Chaplin:
                         frame_count = 0
 
                     # display the frame in the window
-                    cv2.imshow('Chaplin', cv2.flip(compressed_frame, 1))
+                    cv2.imshow(self.camera_window_name, cv2.flip(compressed_frame, 1))
 
             # ensures that videos are handled in the order they were recorded
             for fut in futures:
@@ -184,6 +249,7 @@ class Chaplin:
         if out:
             out.release()
         cv2.destroyAllWindows()
+        cv2.destroyWindow(self.brightness_window_name)
 
     def on_action(self, event):
         # toggles recording when alt key is pressed
@@ -201,7 +267,7 @@ def main(cfg):
     # load the model
     chaplin.vsr_model = InferencePipeline(
         cfg.config_filename, device=torch.device(f"cuda:{cfg.gpu_idx}" if torch.cuda.is_available(
-        ) and cfg.gpu_idx >= 0 else "cpu"), detector=cfg.detector, face_track=True)
+        ) and cfg.gpu_idx >= 0 else "cpu"), detector=cfg.detector, face_track=True, use_enhanced_cropper=getattr(cfg, 'use_enhanced_cropper', False))
     print("Model loaded successfully!")
 
     # start the webcam video capture
